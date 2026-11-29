@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleDisplayName</key>
+	<string>近传</string>
+	<key>ApplicationGroupIdentifier</key>
+	<string>group.dev.neartransfer.app</string>
+	<key>SharedKeychainGroup</key>
+	<string>group.dev.neartransfer.app</string>
+	<key>SharedKeychainSuffix</key>
+	<string>dev.neartransfer.shared</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>近传需要发现并连接同一局域网中已配对的电脑，以传送文件和剪贴板文本。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_neartransfer._tcp</string>
+		<string>_neartrans-ios._tcp</string>
+	</array>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.share-services</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<key>NSExtensionActivationRule</key>
+			<dict>
+				<key>NSExtensionActivationSupportsFileWithMaxCount</key>
+				<integer>30</integer>
+				<key>NSExtensionActivationSupportsImageWithMaxCount</key>
+				<integer>30</integer>
+				<key>NSExtensionActivationSupportsMovieWithMaxCount</key>
+				<integer>30</integer>
+			</dict>
+		</dict>
+	</dict>
+</dict>
+</plist>

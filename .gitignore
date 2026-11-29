@@ -1,0 +1,7 @@
+build/
+DerivedData/
+__pycache__/
+*.p12
+*.pfx
+*.mobileprovision
+*.pem

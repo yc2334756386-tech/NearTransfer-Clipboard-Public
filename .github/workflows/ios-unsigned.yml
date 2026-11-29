@@ -1,0 +1,78 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS build environment
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-26
+          - macos-15-intel
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: ${{ inputs.runner == 'macos-26' && '/Applications/Xcode.app/Contents/Developer' || '/Applications/Xcode_26.3.app/Contents/Developer' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Apple build environment
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build app and share extension for iPhone
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project ios/NearTransfer.xcodeproj \
+            -scheme NearTransfer \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
+            build 2>&1 | tee build/xcode-build.log
+      - name: Package unsigned IPA
+        run: |
+          python3 tools/package_ipa.py \
+            --app build/DerivedData/Build/Products/Release-iphoneos/NearTransfer.app \
+            --output build/artifacts/NearTransfer-0.7.4-clipboard-unsigned.ipa
+          python3 tools/package_ipa.py \
+            --app build/DerivedData/Build/Products/Release-iphoneos/NearTransfer.app \
+            --without-share-extension \
+            --output build/artifacts/NearTransfer-0.7.4-clipboard-main-only-unsigned.ipa
+          python3 tools/prepare_self_sign.py \
+            --app build/DerivedData/Build/Products/Release-iphoneos/NearTransfer.app \
+            --output build/artifacts/NearTransfer-0.7.4-clipboard-full-self-sign.ipa
+          cp docs/SELF_SIGNING.md build/artifacts/SELF_SIGNING.md
+          cp ios/NearTransfer/NearTransfer.entitlements build/artifacts/App.entitlements.template
+          cp ios/ShareExtension/ShareExtension.entitlements build/artifacts/ShareExtension.entitlements.template
+      - name: Save private clipboard delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "clipboard-build-${{ github.run_id }}" --draft --target "$GITHUB_SHA" --title "NearTransfer 0.7.4 clipboard shortcut" --notes "0.7.4-based clipboard shortcut update. Build only; no runtime tests requested." build/artifacts/*
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: NearTransfer-iOS-unsigned
+          path: build/artifacts/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload compiler diagnostics
+        continue-on-error: true
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: build/xcode-build.log
+          if-no-files-found: ignore
+          retention-days: 7
