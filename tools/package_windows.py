@@ -16,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--version', default='0.7.3')
     args = parser.parse_args()
     source = args.source.resolve()
     output = args.output.resolve()
@@ -23,20 +24,21 @@ def main():
     files = sorted(p for p in source.rglob('*') if p.is_file())
     if not (source / 'NearTransfer.exe').is_file():
         raise SystemExit('Missing NearTransfer.exe')
-    stem = 'NearTransfer-0.7.3-Windows-x64'
+    version = args.version
+    stem = f'NearTransfer-{version}-Windows-x64'
     archive = output / (stem + '.zip')
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for path in files:
-            z.write(path, Path('NearTransfer-0.7.3-Windows') / path.relative_to(source))
+            z.write(path, Path(f'NearTransfer-{version}-Windows') / path.relative_to(source))
     installer = output / (stem + '.msi')
-    build_msi(source, files, installer)
+    build_msi(source, files, installer, version)
     hashes = []
     for path in (archive, installer):
         hashes.append(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name)
         print(f'{path.name}: {path.stat().st_size:,} bytes')
     (output / 'Windows-SHA256SUMS.txt').write_text('\n'.join(hashes) + '\n', encoding='utf-8')
     manifest = {
-        'version': '0.7.3', 'platform': 'Windows x64', 'file_count': len(files),
+        'version': version, 'platform': 'Windows x64', 'file_count': len(files),
         'executable_sha256': hashlib.sha256((source / 'NearTransfer.exe').read_bytes()).hexdigest(),
         'packaging_only': True, 'tests_run': False,
     }
@@ -44,11 +46,15 @@ def main():
         json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 
 
-def build_msi(source, files, installer):
+def build_msi(source, files, installer, version):
+    parts = [int(p) for p in version.split('.')]
+    if len(parts) == 4:
+        parts = [parts[0], parts[1], parts[2] * 100 + parts[3]]
+    msi_version = '.'.join(map(str, parts))
     ns = uuid.UUID('cfb91a3a-c8c7-4f62-bbbd-82ee59eb7e1f')
     guid = lambda name: '{' + str(uuid.uuid5(ns, name)).upper() + '}'
     db = msilib.init_database(str(installer), schema, 'NearTransfer',
-                             guid('product-0.7.3'), '0.7.3', 'NearTransfer')
+                             guid('product-' + version), msi_version, 'NearTransfer')
     msilib.add_tables(db, sequence)
     # Basic Windows Installer progress UI, including double-click installation.
     view = db.OpenView('DELETE FROM `InstallUISequence` WHERE `Sequence` < 0')
@@ -63,7 +69,7 @@ def build_msi(source, files, installer):
         ('VersionNT64', 'This application requires 64-bit Windows.'),
     ])
     msilib.add_data(db, 'Upgrade', [
-        (guid('upgrade'), None, '0.7.3', None, 1, None, 'OLDPRODUCTS'),
+        (guid('upgrade'), None, msi_version, None, 1, None, 'OLDPRODUCTS'),
     ])
     msilib.add_data(db, 'Property', [('SecureCustomProperties', 'OLDPRODUCTS')])
     cab = msilib.CAB('NearTransfer.cab')

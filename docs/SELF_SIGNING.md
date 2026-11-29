@@ -13,7 +13,7 @@
 
 0.7 主 App 开始文件传输时申请 iOS 26 持续后台任务，获准后通过系统实时活动显示进度和速度。建议保留应用原 Bundle ID；如签名工具修改 Bundle ID，也需把主应用 Info.plist 中 BGTaskSchedulerPermittedIdentifiers 的 dev.neartransfer.app.transfer.* 改为新 Bundle ID + .transfer.*，否则持续任务可能被系统拒绝。普通后台文件任务仍可工作。此功能不需要 APNs 推送证书或额外的 Widget 扩展。
 
-配对密钥保存在 App Group 对应的系统钥匙串中，无需另外填写团队前缀。若你的签名工具改写 App Group，主应用与扩展必须改成同一个、包含 neartransfer 的专用组；本应用会读取安装的描述文件。签名工具仅删除权限无法授予共享功能。
+配对密钥保存在 App Group 对应的系统钥匙串中，无需另外填写团队前缀。若你的签名工具改写 App Group，主应用与扩展必须改成同一个专用组；本应用会读取最终签名和安装的描述文件，自动检测主应用与扩展共同授权且可访问的组，不要求组名包含 neartransfer。签名工具仅删除权限无法授予共享功能。
 
 `NearTransfer-0.7.4-clipboard-unsigned.ipa` 是不带签名的完整备份；`NearTransfer-0.7.4-clipboard-main-only-unsigned.ipa` 仅供无法签扩展时测试主应用，不提供相册/文件分享入口。未授权 App Group 时主应用和扩展分别使用自己的空间和配对凭证。
 
