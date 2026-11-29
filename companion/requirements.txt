@@ -1,0 +1,4 @@
+cryptography>=44.0.0
+zeroconf>=0.148.0
+psutil>=7.0.0
+

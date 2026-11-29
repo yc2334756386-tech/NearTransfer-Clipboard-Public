@@ -461,7 +461,7 @@ struct SettingsView: View {
             } header: { Text("传输") } footer: { Text("文件明文直传，保留校验和断点续传，请在可信任的局域网使用。默认 6 条连接；实际速度取决于 Wi-Fi、磁盘和系统调度。配对及剪贴板仍加密。") }
             Section {
                 Toggle("发送与接收完成时显示横幅", isOn: $model.clipboardNotifications)
-            } header: { Text("剪贴板接力") } footer: { Text("首页点击“发送本机／使用电脑”接力文字和图片，对方直接接收。复制后不会自动同步。电脑主动发送时，打开手机近传即可接收。首次读取可能需要允许粘贴。图片支持 32 MB 内、4000 万像素内的 PNG；更大图片可通过文件发送。") }
+            } header: { Text("剪贴板接力") } footer: { Text("首页点击“发送本机／使用电脑”接力文字和图片，对方直接接收。复制后不会自动同步。电脑主动发送时，打开手机近传即可接收。首次读取可能需要允许粘贴。图片支持 128 MB 内、1 亿像素内的 PNG。快捷指令使用“获取剪贴板 → 发送手机剪贴板到电脑”，可后台发送，无需打开近传；电脑端需更新至 0.7.3.1。") }
             Section("接收与通知") {
                 Toggle("收到照片视频后自动存入相册", isOn: $autoSavePhotos)
                     .onChange(of: autoSavePhotos) { _, value in

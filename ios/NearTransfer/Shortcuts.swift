@@ -90,11 +90,14 @@ struct OpenSharedFilesIntent: AppIntent {
 
 struct SendClipboardIntent: AppIntent {
     static var title: LocalizedStringResource = "发送手机剪贴板到电脑"
-    static var description = IntentDescription("发送手机当前复制的文字或图片，电脑直接接收。未指定电脑时，使用近传首页上次选择的电脑。")
-    static var openAppWhenRun = true
+    static var description = IntentDescription("接在系统“获取剪贴板”之后，后台发送文字或图片，不打开近传。未指定电脑时使用上次选择的电脑。")
+    static var openAppWhenRun = false
+    static var supportedModes: IntentModes { .background }
+    @Parameter(title: "剪贴板内容", inputConnectionBehavior: .connectToPreviousIntentResult) var content: IntentFile
+    static var parameterSummary: some ParameterSummary { Summary("将\(\.$content)发送到电脑") }
     @Parameter(title: "电脑") var device: PeerEntity?
 
-    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         let peers = RecordStore.peers()
         let peer: PeerDevice
         if let device {
@@ -110,14 +113,13 @@ struct SendClipboardIntent: AppIntent {
                 throw TransferError.message(peers.isEmpty ? "请先在近传中配对电脑" : "请在近传首页选择电脑，或在此快捷指令的“电脑”参数中指定")
             }
         }
-        let value = try captureClipboard()
+        let value = try captureInput()
         let id = UUID().uuidString.lowercased()
-        let body = try JSONEncoder().encode(ManualClipboardUpload(id: id, payload: value))
         let api = PeerAPI(peer: peer)
         var received: ManualClipboardReceipt?
         for attempt in 0..<3 {
             do {
-                let receipt: ManualClipboardReceipt = try await api.call("clipboard/manual/send", method: "POST", body: body)
+                let receipt: ManualClipboardReceipt = try await api.sendClipboard(value, id: id)
                 received = receipt
                 break
             } catch {
@@ -136,33 +138,41 @@ struct SendClipboardIntent: AppIntent {
         return .result(dialog: "文字发送成功，电脑已接收，可以直接粘贴")
     }
 
-    @MainActor private func captureClipboard() throws -> ManualClipboardPayload {
-        let board = UIPasteboard.general
-        let count = board.changeCount
-        let value: ManualClipboardPayload
-        if board.hasImages {
-            guard let data = board.data(forPasteboardType: UTType.png.identifier) ?? board.image?.pngData(),
-                  !data.isEmpty, data.count <= 32 * 1024 * 1024 else {
-                throw TransferError.message("剪贴板图片无法读取或超过 32 MB，请允许近传粘贴，或通过文件发送")
-            }
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+    private func captureInput() throws -> ManualClipboardPayload {
+        let scoped = content.fileURL?.startAccessingSecurityScopedResource() ?? false
+        defer { if scoped { content.fileURL?.stopAccessingSecurityScopedResource() } }
+        let data: Data
+        if let url = content.fileURL {
+            let size = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
+            guard size <= 128 * 1024 * 1024 else { throw TransferError.message("剪贴板图片最多 128 MB；更大内容请使用文件传输") }
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
+        } else { data = content.data }
+        guard !data.isEmpty, data.count <= 128 * 1024 * 1024 else {
+            throw TransferError.message("剪贴板为空或内容过大，请先添加系统“获取剪贴板”动作")
+        }
+        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            guard let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let width = info[kCGImagePropertyPixelWidth] as? Int,
                   let height = info[kCGImagePropertyPixelHeight] as? Int,
-                  width > 0, height > 0, Int64(width) * Int64(height) <= 40_000_000 else {
-                throw TransferError.message("图片无效或超过 4000 万像素，请通过文件发送")
+                  width > 0, height > 0, Int64(width) * Int64(height) <= 100_000_000 else {
+                throw TransferError.message("图片尺寸超过 1 亿像素，请使用文件传输")
             }
-            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            value = ManualClipboardPayload(kind: "image", imageData: data, imageSHA256: hash, imageBytes: data.count)
-        } else {
-            guard let text = board.string, !text.isEmpty else {
-                throw TransferError.message("请先复制文字或图片，并在系统提示中允许近传粘贴")
+            let png: Data
+            if data.prefix(8) == Data([137, 80, 78, 71, 13, 10, 26, 10]) { png = data }
+            else {
+                guard let image = UIImage(data: data), let converted = image.pngData() else {
+                    throw TransferError.message("图片无法转换，请重新复制")
+                }
+                png = converted
             }
-            guard text.utf8.count <= 64 * 1024 else { throw TransferError.message("剪贴板文字最多 64 KB") }
-            value = ManualClipboardPayload(kind: "text", text: text)
+            guard png.count <= 128 * 1024 * 1024 else { throw TransferError.message("图片转换后超过 128 MB，请使用文件传输") }
+            let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+            return ManualClipboardPayload(kind: "image", imageData: png, imageSHA256: hash, imageBytes: png.count)
         }
-        guard board.changeCount == count else { throw TransferError.message("剪贴板刚刚变化，请重新运行快捷指令") }
-        return value
+        guard let text = String(data: data, encoding: .utf8), !text.isEmpty, data.count <= 65536 else {
+            throw TransferError.message("请传入“获取剪贴板”的文字或图片；文字最多 64 KB")
+        }
+        return ManualClipboardPayload(kind: "text", text: text)
     }
 }
 

@@ -38,8 +38,38 @@ final class PeerAPI: @unchecked Sendable {
         session = URLSession(configuration: config, delegate: PinDelegate(fingerprint: peer.fingerprint), delegateQueue: nil)
     }
     deinit { session.invalidateAndCancel() }
+    func sendClipboard(_ value: ManualClipboardPayload, id: String) async throws -> ManualClipboardReceipt {
+        guard let image = value.imageData, value.kind == "image" else {
+            return try await call("clipboard/manual/send", method: "POST",
+                body: JSONEncoder().encode(ManualClipboardUpload(id: id, payload: value)))
+        }
+        // Upload a file without constructing a second, Base64-expanded JSON copy.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("clipboard-\(UUID().uuidString).png")
+        try image.write(to: file, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var query = try request("clipboard/manual/upload-image/\(id)", method: "POST")
+        query.setValue("image/png", forHTTPHeaderField: "Content-Type")
+        query.setValue(value.imageSHA256, forHTTPHeaderField: "X-Image-SHA256")
+        query.timeoutInterval = 90
+        let (data, response) = try await session.upload(for: query, fromFile: file)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 404 {
+            guard image.count <= 32 * 1024 * 1024 else {
+                throw TransferError.message("请将电脑近传更新至 0.7.3.1，以接收超过 32 MB 的图片")
+            }
+            return try await call("clipboard/manual/send", method: "POST",
+                body: JSONEncoder().encode(ManualClipboardUpload(id: id, payload: value)))
+        }
+        guard status == 200 else {
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: String])?["error"]
+            throw TransferError.message(detail ?? "图片发送失败（\(status)），请确认电脑已更新并保持运行")
+        }
+        let receipt = try JSONDecoder().decode(ManualClipboardReceipt.self, from: data)
+        guard receipt.id == id else { throw TransferError.message("图片接收回执不匹配") }
+        return receipt
+    }
     func clipboardImage(_ event: String, sha256: String, bytes: Int, manual: Bool = false) async throws -> Data {
-        guard UUID(uuidString: event) != nil, (1...32 * 1024 * 1024).contains(bytes) else {
+        guard UUID(uuidString: event) != nil, (1...128 * 1024 * 1024).contains(bytes) else {
             throw TransferError.message("剪贴板图片信息无效")
         }
         let (file, response) = try await session.download(for: request("clipboard/\(manual ? "manual/" : "")image/\(event)"))

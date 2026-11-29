@@ -59,7 +59,7 @@ import ImageIO
         let result: ManualClipboardPayload
         if board.hasImages {
             guard let data = board.data(forPasteboardType: UTType.png.identifier) ?? board.image?.pngData(), validImage(data) else {
-                throw TransferError.message("图片不可读取或超过 32 MB／4000 万像素，请改用文件发送")
+                throw TransferError.message("图片不可读取或超过 128 MB／1 亿像素，请改用文件发送")
             }
             result = ManualClipboardPayload(kind: "image", imageData: data,
                 imageSHA256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), imageBytes: data.count)
@@ -73,13 +73,13 @@ import ImageIO
         return result
     }
     private func validImage(_ data: Data) -> Bool {
-        guard data.count <= 32 * 1024 * 1024,
+        guard data.count <= 128 * 1024 * 1024,
               data.prefix(8) == Data([137, 80, 78, 71, 13, 10, 26, 10]),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = info[kCGImagePropertyPixelWidth] as? Int,
               let height = info[kCGImagePropertyPixelHeight] as? Int else { return false }
-        return width > 0 && height > 0 && Int64(width) * Int64(height) <= 40_000_000
+        return width > 0 && height > 0 && Int64(width) * Int64(height) <= 100_000_000
     }
     private func apply(_ command: ManualClipboardCommand, api: PeerAPI, expected: Int) async throws {
         guard let value = command.payload else { throw TransferError.message("剪贴板内容无效") }
@@ -119,8 +119,8 @@ import ImageIO
         let api = client(peer), id = UUID().uuidString.lowercased()
         do {
             if send {
-                let body = try JSONEncoder().encode(ManualClipboardUpload(id: id, payload: capture()))
-                let receipt = try await submit("send", body: body, api: api)
+                let value = try capture()
+                let receipt = try await api.sendClipboard(value, id: id)
                 try check(receipt); sent(peer.name)
             } else {
                 let expected = UIPasteboard.general.changeCount
@@ -193,7 +193,7 @@ import ImageIO
                                 value = try capture()
                                 var bufferedBytes: Int = value.imageData?.count ?? 0
                                 for frozen in responses.values { bufferedBytes += frozen.1.imageData?.count ?? 0 }
-                                guard bufferedBytes <= 67_108_864 else {
+                                guard bufferedBytes <= 268_435_456 else {
                                     throw TransferError.message("剪贴板传输繁忙，请稍后重试")
                                 }
                                 responses[key] = (Date(), value)

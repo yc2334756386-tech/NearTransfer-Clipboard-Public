@@ -86,7 +86,7 @@ struct ClipboardReplica {
         guard count != observed || force else { return }
         observed = count; conflict = false; conflictBaseline = nil
         if isEmpty && !force { pending = nil; protectsNonText = false; return }
-        guard (text != nil && text!.utf8.count <= 65536) || (imageData != nil && imageData!.count <= 32 * 1024 * 1024 && imageSHA256 != nil) else {
+        guard (text != nil && text!.utf8.count <= 65536) || (imageData != nil && imageData!.count <= 128 * 1024 * 1024 && imageSHA256 != nil) else {
             pending = nil; protectsNonText = true; conflict = true; return
         }
         protectsNonText = false

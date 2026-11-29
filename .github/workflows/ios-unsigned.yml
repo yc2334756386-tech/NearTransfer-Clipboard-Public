@@ -42,24 +42,14 @@ jobs:
             build 2>&1 | tee build/xcode-build.log
       - name: Package unsigned IPA
         run: |
-          python3 tools/package_ipa.py \
-            --app build/DerivedData/Build/Products/Release-iphoneos/NearTransfer.app \
-            --output build/artifacts/NearTransfer-0.7.4-clipboard-unsigned.ipa
-          python3 tools/package_ipa.py \
-            --app build/DerivedData/Build/Products/Release-iphoneos/NearTransfer.app \
-            --without-share-extension \
-            --output build/artifacts/NearTransfer-0.7.4-clipboard-main-only-unsigned.ipa
           python3 tools/prepare_self_sign.py \
             --app build/DerivedData/Build/Products/Release-iphoneos/NearTransfer.app \
             --output build/artifacts/NearTransfer-0.7.4-clipboard-full-self-sign.ipa
-          cp docs/SELF_SIGNING.md build/artifacts/SELF_SIGNING.md
-          cp ios/NearTransfer/NearTransfer.entitlements build/artifacts/App.entitlements.template
-          cp ios/ShareExtension/ShareExtension.entitlements build/artifacts/ShareExtension.entitlements.template
-      - name: Save private clipboard delivery
+      - name: Save iOS package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "clipboard-build-${{ github.run_id }}" --draft --target "$GITHUB_SHA" --title "NearTransfer 0.7.4 clipboard shortcut" --notes "0.7.4-based clipboard shortcut update. Build only; no runtime tests requested." build/artifacts/*
+          gh release create "clipboard-build-${{ github.run_id }}" --draft --target "$GITHUB_SHA" --title "NearTransfer clipboard update" --notes "Build only; no runtime tests requested." build/artifacts/*.ipa
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:

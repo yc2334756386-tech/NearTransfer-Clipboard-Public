@@ -84,21 +84,28 @@ enum AppConfig {
         let configured = Bundle.main.object(forInfoDictionaryKey: "ApplicationGroupIdentifier") as? String ?? "group.dev.neartransfer.app"
         // Read the installed executable, not just the profile's allowed list:
         // re-signers may grant a profile capability but omit its signed value.
-        let signedGroups = SignedGroups.read()
-        let candidates = [configured] + signedGroups.filter { $0 != configured && $0.lowercased().contains("neartransfer") && !$0.contains("*") }
-        if let usable = candidates.first(where: { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil }) { return usable }
-        if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-           let raw = try? Data(contentsOf: url), let start = raw.range(of: Data("<?xml".utf8)),
-           let end = raw.range(of: Data("</plist>".utf8), in: start.lowerBound..<raw.endIndex),
-           let plist = try? PropertyListSerialization.propertyList(from: raw.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
-           let ent = plist["Entitlements"] as? [String: Any],
-           let groups = ent["com.apple.security.application-groups"] as? [String] {
-            if groups.contains(configured) { return configured }
-            // Some signers rewrite App Groups. Only choose a single explicit
-            // NearTransfer group; never select an unrelated shared container.
-            let matches = groups.filter { $0.lowercased().contains("neartransfer") && !$0.contains("*") }
-            if matches.count == 1 { return matches[0] }
+        let granted = SignedGroups.candidates(in: Bundle.main)
+        let usable = Array(Set([configured] + granted)).filter {
+            !$0.contains("*") && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        }.sorted()
+        if usable.contains(configured) { return configured }
+        // Compare both bundles so a signer's renamed group is selected consistently.
+        let companion: Bundle?
+        if Bundle.main.bundleURL.pathExtension == "appex" {
+            companion = Bundle(url: Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent())
+        } else {
+            let plugins = Bundle.main.bundleURL.appendingPathComponent("PlugIns")
+            let extensions = (try? FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)) ?? []
+            companion = extensions.first(where: { $0.pathExtension == "appex" }).flatMap { Bundle(url: $0) }
         }
+        let common = companion.map { bundle in
+            let groups = Set(SignedGroups.candidates(in: bundle))
+            return usable.filter { groups.contains($0) }
+        } ?? []
+        if common.count == 1 { return common[0] }
+        if let named = common.first(where: { $0.lowercased().contains("neartransfer") }) { return named }
+        if usable.count == 1 { return usable[0] }
+        if let named = usable.first(where: { $0.lowercased().contains("neartransfer") }) { return named }
         return configured
     }()
     static let sessionPrefix = "dev.neartransfer.background."
@@ -146,8 +153,20 @@ enum AppConfig {
 }
 
 enum SignedGroups {
-    static func read() -> [String] {
-        guard let url = Bundle.main.executableURL, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+    static func candidates(in bundle: Bundle) -> [String] {
+        var groups = read(bundle)
+        if let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let raw = try? Data(contentsOf: url), let start = raw.range(of: Data("<?xml".utf8)),
+           let end = raw.range(of: Data("</plist>".utf8), in: start.lowerBound..<raw.endIndex),
+           let plist = try? PropertyListSerialization.propertyList(from: raw.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
+           let ent = plist["Entitlements"] as? [String: Any],
+           let allowed = ent["com.apple.security.application-groups"] as? [String] {
+            groups += allowed
+        }
+        return Array(Set(groups)).filter { !$0.isEmpty && !$0.contains("*") }.sorted()
+    }
+    static func read(_ bundle: Bundle = .main) -> [String] {
+        guard let url = bundle.executableURL, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
         func number(_ offset: Int, big: Bool = false) -> Int? {
             guard offset >= 0, offset <= data.count - 4 else { return nil }
             let bytes = Array(data[offset..<offset + 4])
