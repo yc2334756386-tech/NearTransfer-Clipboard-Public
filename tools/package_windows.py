@@ -29,6 +29,22 @@ def main():
         for path in files:
             z.write(path, Path('NearTransfer-0.7.3-Windows') / path.relative_to(source))
     installer = output / (stem + '.msi')
+    build_msi(source, files, installer)
+    hashes = []
+    for path in (archive, installer):
+        hashes.append(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name)
+        print(f'{path.name}: {path.stat().st_size:,} bytes')
+    (output / 'Windows-SHA256SUMS.txt').write_text('\n'.join(hashes) + '\n', encoding='utf-8')
+    manifest = {
+        'version': '0.7.3', 'platform': 'Windows x64', 'file_count': len(files),
+        'executable_sha256': hashlib.sha256((source / 'NearTransfer.exe').read_bytes()).hexdigest(),
+        'packaging_only': True, 'tests_run': False,
+    }
+    (output / 'Windows-package-info.json').write_text(
+        json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+
+
+def build_msi(source, files, installer):
     ns = uuid.UUID('cfb91a3a-c8c7-4f62-bbbd-82ee59eb7e1f')
     guid = lambda name: '{' + str(uuid.uuid5(ns, name)).upper() + '}'
     db = msilib.init_database(str(installer), schema, 'NearTransfer',
@@ -89,18 +105,6 @@ def main():
     cab.commit(db)
     db.Commit()
     del db
-    hashes = []
-    for path in (archive, installer):
-        hashes.append(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name)
-        print(f'{path.name}: {path.stat().st_size:,} bytes')
-    (output / 'Windows-SHA256SUMS.txt').write_text('\n'.join(hashes) + '\n', encoding='utf-8')
-    manifest = {
-        'version': '0.7.3', 'platform': 'Windows x64', 'file_count': len(files),
-        'executable_sha256': hashlib.sha256((source / 'NearTransfer.exe').read_bytes()).hexdigest(),
-        'packaging_only': True, 'tests_run': False,
-    }
-    (output / 'Windows-package-info.json').write_text(
-        json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':
