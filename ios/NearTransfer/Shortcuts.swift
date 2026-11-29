@@ -150,11 +150,31 @@ struct SendClipboardIntent: AppIntent {
         guard !data.isEmpty, data.count <= 128 * 1024 * 1024 else {
             throw TransferError.message("剪贴板为空或内容过大，请先添加系统“获取剪贴板”动作")
         }
-        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+        let declaredImage = content.type?.conforms(to: .image) == true
+        let declaredText = content.type?.conforms(to: .text) == true
+        // ImageIO can create a source for incomplete or non-image input. A source
+        // alone does not mean that a Shortcuts file contains a decodable image.
+        var decodedText: String?
+        if data.starts(with: [0xFF, 0xFE]) { decodedText = String(data: data, encoding: .utf16LittleEndian) }
+        else if data.starts(with: [0xFE, 0xFF]) { decodedText = String(data: data, encoding: .utf16BigEndian) }
+        else { decodedText = String(data: data, encoding: .utf8) }
+        if let text = decodedText, !declaredImage,
+           declaredText || !text.unicodeScalars.contains(where: {
+               CharacterSet.controlCharacters.contains($0) && $0 != "\n" && $0 != "\r" && $0 != "\t"
+           }) {
+            return try textPayload(text)
+        }
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let identifier = CGImageSourceGetType(source),
+           UTType(identifier as String)?.conforms(to: .image) == true,
+           CGImageSourceGetCount(source) > 0 {
             guard let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let width = info[kCGImagePropertyPixelWidth] as? Int,
                   let height = info[kCGImagePropertyPixelHeight] as? Int,
-                  width > 0, height > 0, Int64(width) * Int64(height) <= 100_000_000 else {
+                  width > 0, height > 0 else {
+                throw TransferError.message("图片内容不完整或无法读取，请重新复制图片")
+            }
+            guard width <= 100_000_000 / height else {
                 throw TransferError.message("图片尺寸超过 1 亿像素，请使用文件传输")
             }
             let png: Data
@@ -169,8 +189,15 @@ struct SendClipboardIntent: AppIntent {
             let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
             return ManualClipboardPayload(kind: "image", imageData: png, imageSHA256: hash, imageBytes: png.count)
         }
-        guard let text = String(data: data, encoding: .utf8), !text.isEmpty, data.count <= 65536 else {
-            throw TransferError.message("请传入“获取剪贴板”的文字或图片；文字最多 64 KB")
+        if !declaredImage, let text = decodedText { return try textPayload(text) }
+        throw TransferError.message("内容无法读取，请把“剪贴板内容”连接到系统“获取剪贴板”的输出")
+    }
+
+    private func textPayload(_ value: String) throws -> ManualClipboardPayload {
+        let text = value.hasPrefix("\u{FEFF}") ? String(value.dropFirst()) : value
+        guard !text.isEmpty else { throw TransferError.message("剪贴板文字为空") }
+        guard text.utf8.count <= 65536 else {
+            throw TransferError.message("剪贴板文字最多 64 KB，请将更长内容作为文件发送")
         }
         return ManualClipboardPayload(kind: "text", text: text)
     }

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct PeerDevice: Codable, Identifiable, Hashable {
     var id: String
@@ -88,7 +89,6 @@ enum AppConfig {
         let usable = Array(Set([configured] + granted)).filter {
             !$0.contains("*") && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
         }.sorted()
-        if usable.contains(configured) { return configured }
         // Compare both bundles so a signer's renamed group is selected consistently.
         let companion: Bundle?
         if Bundle.main.bundleURL.pathExtension == "appex" {
@@ -102,10 +102,12 @@ enum AppConfig {
             let groups = Set(SignedGroups.candidates(in: bundle))
             return usable.filter { groups.contains($0) }
         } ?? []
-        if common.count == 1 { return common[0] }
-        if let named = common.first(where: { $0.lowercased().contains("neartransfer") }) { return named }
-        if usable.count == 1 { return usable[0] }
-        if let named = usable.first(where: { $0.lowercased().contains("neartransfer") }) { return named }
+        let choices = common.isEmpty ? usable : common
+        let hostBundle = Bundle.main.bundleURL.pathExtension == "appex" ? companion : Bundle.main
+        let bundleGroup = "group." + (hostBundle?.bundleIdentifier ?? "dev.neartransfer.app")
+        for preferred in [bundleGroup, configured] where choices.contains(preferred) { return preferred }
+        if let named = choices.first(where: { $0.lowercased().contains("neartransfer") }) { return named }
+        if let first = choices.first { return first }
         return configured
     }()
     static let sessionPrefix = "dev.neartransfer.background."
@@ -153,7 +155,25 @@ enum AppConfig {
 }
 
 enum SignedGroups {
+    /// Ask the running process for its effective entitlements, including DER-only
+    /// signatures. Dynamically resolve the functions for third-party signing tools.
+    private static func effectiveGroups() -> [String]? {
+        guard let library = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY | RTLD_LOCAL) else { return nil }
+        defer { dlclose(library) }
+        typealias CreateTask = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
+        typealias CopyValue = @convention(c) (CFTypeRef, CFString, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFTypeRef>?
+        guard let createAddress = dlsym(library, "SecTaskCreateFromSelf"),
+              let copyAddress = dlsym(library, "SecTaskCopyValueForEntitlement") else { return nil }
+        let create = unsafeBitCast(createAddress, to: CreateTask.self)
+        let copy = unsafeBitCast(copyAddress, to: CopyValue.self)
+        guard let task = create(nil)?.takeRetainedValue(),
+              let value = copy(task, "com.apple.security.application-groups" as CFString, nil)?.takeRetainedValue() else { return nil }
+        return value as? [String]
+    }
     static func candidates(in bundle: Bundle) -> [String] {
+        if bundle.bundleURL == Bundle.main.bundleURL, let groups = effectiveGroups() {
+            return Array(Set(groups)).filter { $0.hasPrefix("group.") && !$0.contains("*") }.sorted()
+        }
         var groups = read(bundle)
         if let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
            let raw = try? Data(contentsOf: url), let start = raw.range(of: Data("<?xml".utf8)),
