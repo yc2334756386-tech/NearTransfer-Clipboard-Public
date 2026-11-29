@@ -7,12 +7,7 @@ final class ShareViewController: UIViewController {
         super.viewDidLoad()
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
         let providers = items.flatMap { $0.attachments ?? [] }
-        let host = UIHostingController(rootView: ShareView(providers: providers, openApp: { [weak self] completion in
-            guard let context = self?.extensionContext, let url = URL(string: "neartransfer://share-inbox") else { completion(false); return }
-            // Share extensions may be refused by iOS. Never use responder-chain
-            // UIApplication/private selectors; keep the durable queue on refusal.
-            context.open(url) { opened in DispatchQueue.main.async { completion(opened) } }
-        }, finish: { [weak self] in
+        let host = UIHostingController(rootView: ShareView(providers: providers, finish: { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: nil)
         }, cancel: { [weak self] in
             self?.extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
@@ -27,7 +22,6 @@ final class ShareViewController: UIViewController {
 
 struct ShareView: View {
     let providers: [NSItemProvider]
-    let openApp: (@escaping (Bool) -> Void) -> Void
     let finish: () -> Void
     let cancel: () -> Void
     @State private var peers = RecordStore.peers()
@@ -41,21 +35,16 @@ struct ShareView: View {
     @State private var prepared = 0
     @State private var queued: [String] = []
     @State private var progress: Double = 0
-    @State private var importProgress = Progress(totalUnitCount: 1000)
-    @State private var currentName = ""
-    @State private var handoffComplete = false
-    @State private var opening = false
-    @State private var openDeclined = false
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     Label("\(providers.count) 个项目", systemImage: "square.and.arrow.up").font(.headline)
-                    Text(AppConfig.hasSharedContainer ? "把原文件交给近传主应用，再由主应用分块和传送。此面板不再校验大文件或生成缩略图。" : "当前签名没有共享空间，无法交给主应用。发送期间请保持此面板打开；大文件建议在近传内选择。")
+                    Text(AppConfig.hasSharedContainer ? "准备完成后可关闭，系统会继续传送。" : "发送期间请保持此面板打开。首次连接后会自动记住电脑。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if !handoffComplete { Section(AppConfig.hasSharedContainer ? "主应用的接收电脑" : "发送到") {
-                    if peers.isEmpty { Text(AppConfig.hasSharedContainer ? "可先交给近传，打开主应用后配对电脑再发送。" : "正在查找同一局域网的电脑，请保持电脑端近传运行。").font(.footnote).foregroundStyle(.secondary) }
+                Section("发送到") {
+                    if peers.isEmpty { Text("正在查找同一局域网的电脑，请保持电脑端近传运行。").font(.footnote).foregroundStyle(.secondary) }
                     ForEach(peers) { peer in
                         HStack {
                             Button { selected = peer.id } label: {
@@ -68,10 +57,10 @@ struct ShareView: View {
                     ForEach(discovery.nearby.filter { candidate in !peers.contains { $0.id == candidate.id } }) { candidate in
                         Button { pairing = candidate } label: { HStack { Label(candidate.name, systemImage: "laptopcomputer"); Spacer(); Text("连接") } }.disabled(busy)
                     }
-                } }
+                }
                 if !AppConfig.hasSharedContainer {
                     Section {
-                        Text("独立分享模式：当前签名未提供共享空间，因此需在此确认一次电脑。确认会保存，下次无需重复。主应用的配对仍可继续使用。")
+                        Text("首次连接后会记住这台电脑。发送时请保持分享面板打开。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if !pending.isEmpty {
@@ -96,56 +85,34 @@ struct ShareView: View {
                         }
                     }
                 }
-                if busy { Section {
-                    ProgressView(value: progress)
-                    Text(AppConfig.hasSharedContainer ? "正在交接第 \(min(prepared + 1, providers.count))/\(providers.count) 项" : "正在发送，请稍候…").font(.footnote)
-                    if !currentName.isEmpty { Text(currentName).lineLimit(2).font(.caption).foregroundStyle(.secondary) }
-                    if AppConfig.hasSharedContainer { Text("云端文件仍需先由来源 App 下载或导出；请等原文件准备完成。").font(.caption).foregroundStyle(.secondary) }
-                } }
+                if busy { Section { ProgressView(value: progress); Text("正在发送，请稍候…").font(.footnote) } }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
-                if handoffComplete {
-                    Section {
-                        Label("已交接 \(prepared) 个原文件", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text(openDeclined ? "iOS 未允许分享面板打开主应用。点下方完成，再打开近传，文件会自动开始发送，无需重选。" : "打开近传后自动开始传送，无需重新选择文件。").font(.footnote).foregroundStyle(.secondary)
-                        Button(opening ? "正在打开近传…" : "打开近传继续传送", action: requestOpen).disabled(opening)
-                        Button("完成，稍后打开近传", action: finish)
-                    }
-                } else { Section {
+                Section {
                     Button {
+                        guard let peer = peers.first(where: { $0.id == selected }) else { return }
                         busy = true; error = nil
-                        if AppConfig.hasSharedContainer { Task { await handoff() } }
-                        else if let peer = peers.first(where: { $0.id == selected }) { Task { await send(to: peer) } }
-                        else { busy = false }
+                        Task { await send(to: peer) }
                     } label: {
-                        HStack { Spacer(); if busy { ProgressView(); Text("\(prepared)/\(providers.count)") } else { Text(AppConfig.hasSharedContainer ? "在近传中发送" : queued.isEmpty ? "发送" : "继续发送").fontWeight(.semibold) }; Spacer() }
-                    }.disabled(busy || (!AppConfig.hasSharedContainer && selected == nil) || providers.isEmpty)
-                } }
+                        HStack { Spacer(); if busy { ProgressView(); Text("\(prepared)/\(providers.count)") } else { Text(queued.isEmpty ? "发送" : "继续发送").fontWeight(.semibold) }; Spacer() }
+                    }.disabled(busy || selected == nil || providers.isEmpty)
+                }
             }.navigationTitle("近传").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) {
-                    Button(busy && AppConfig.hasSharedContainer ? "停止准备" : "取消") {
-                        if busy { importProgress.cancel() }
-                        else if prepared > 0 { finish() } else { cancel() }
-                    }.disabled(busy && !AppConfig.hasSharedContainer)
-                } }
-                .onAppear {
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel).disabled(busy) } }
+                 .onAppear {
                     let saved = UserDefaults(suiteName: AppConfig.group)?.string(forKey: "selectedPeerID")
                     selected = peers.first(where: { $0.id == saved })?.id ?? peers.first?.id
+                }
+                .onChange(of: selected) { _, value in
+                    if let value { UserDefaults(suiteName: AppConfig.group)?.set(value, forKey: "selectedPeerID") }
                 }
                 .task { discovery.start() }
                 .task(id: busy) {
                     while busy && !Task.isCancelled {
-                        if AppConfig.hasSharedContainer {
-                            progress = (Double(prepared) + min(1, importProgress.fractionCompleted)) / Double(max(providers.count, 1))
-                        } else {
-                            progress = queued.compactMap { try? RecordStore.read($0) }.reduce(0) { $0 + $1.progress } / Double(max(providers.count, 1))
-                        }
+                        progress = queued.compactMap { try? RecordStore.read($0) }.reduce(0) { $0 + $1.progress } / Double(max(providers.count, 1))
                         do { try await Task.sleep(nanoseconds: 250_000_000) } catch { break }
                     }
                 }
-                .onDisappear {
-                    discovery.stop()
-                    if busy && AppConfig.hasSharedContainer { importProgress.cancel() }
-                }
+                .onDisappear { discovery.stop() }
                 .onChange(of: discovery.nearby) { _, candidates in
                     for candidate in candidates {
                         if let index = peers.firstIndex(where: { $0.id == candidate.id && $0.fingerprint == candidate.fingerprint }) {
@@ -176,27 +143,6 @@ struct ShareView: View {
                         }
                     }
                 } message: { Text("再次发送需要重新配对，已保存的原文件保留。") }
-        }
-    }
-    @MainActor private func requestOpen() {
-        opening = true
-        openApp { opened in
-            opening = false; openDeclined = !opened
-            if opened { finish() }
-        }
-    }
-    @MainActor private func handoff() async {
-        do {
-            for provider in providers.dropFirst(prepared) {
-                currentName = provider.suggestedName ?? "正在读取原文件…"
-                importProgress = Progress(totalUnitCount: 1000)
-                _ = try await ImportedFile.stage(provider, inbox: AppConfig.shareInbox, peerID: selected, progress: importProgress)
-                prepared += 1
-            }
-            busy = false; handoffComplete = true; requestOpen()
-        } catch {
-            self.error = error is CancellationError ? "已停止准备。已交接的 \(prepared) 项仍会保留，打开近传即可继续。" : error.localizedDescription
-            busy = false
         }
     }
     @MainActor private func send(to peer: PeerDevice) async {

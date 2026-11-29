@@ -469,10 +469,10 @@ struct SettingsView: View {
                     }
                 Text("传输完成后，在应用内显示横幅并轻震提醒，横幅可查看文件。后台完成的任务在返回近传时提醒。原文件自动保存在近传和文件 App 中；不发送系统通知。手机完全挂起时，请先打开近传启动新文件接收。").font(.footnote).foregroundStyle(.secondary)
             }
-            Section("从其他 App 发送大文件") {
+            Section("从其他 App 发送") {
                 Label("文件 App：用近传打开", systemImage: "arrow.up.forward.app")
                 Text("在系统提供的“打开方式”中选择近传，直接在主应用读取原文件并发送到上次选择的电脑；没有电脑时先保留文件等待配对。").font(.footnote).foregroundStyle(.secondary)
-                Text("相册或其他 App：分享至近传，点“在近传中发送”。原文件准备后交给主应用，不在分享面板里分块或生成缩略图。若 iOS 不允许跳转，完成后打开近传即可自动接着发送，无需重选。签名需保留共享空间授权。").font(.footnote).foregroundStyle(.secondary)
+                Text("相册或其他 App：分享 → 近传 → 选择电脑 → 发送。无需打开主应用；共享容器启用后共用已配对设备，准备完成后可关闭面板继续传输。").font(.footnote).foregroundStyle(.secondary)
                 Text("需要通过相册分享直接打开主应用时，可在快捷指令中添加“在近传中打开并发送”，文件设为快捷指令输入，并开启“在共享表单中显示”。云端项目仍需先由来源下载或导出。").font(.footnote).foregroundStyle(.secondary)
             }
             Section("后台传输") {

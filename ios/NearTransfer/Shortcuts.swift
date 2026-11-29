@@ -113,7 +113,7 @@ struct SendClipboardIntent: AppIntent {
                 throw TransferError.message(peers.isEmpty ? "请先在近传中配对电脑" : "请在近传首页选择电脑，或在此快捷指令的“电脑”参数中指定")
             }
         }
-        let value = try captureInput()
+        let value = try await captureInput()
         let id = UUID().uuidString.lowercased()
         let api = PeerAPI(peer: peer)
         var received: ManualClipboardReceipt?
@@ -138,7 +138,7 @@ struct SendClipboardIntent: AppIntent {
         return .result(dialog: "文字发送成功，电脑已接收，可以直接粘贴")
     }
 
-    private func captureInput() throws -> ManualClipboardPayload {
+    @MainActor private func captureInput() throws -> ManualClipboardPayload {
         let scoped = content.fileURL?.startAccessingSecurityScopedResource() ?? false
         defer { if scoped { content.fileURL?.stopAccessingSecurityScopedResource() } }
         let data: Data
@@ -152,6 +152,23 @@ struct SendClipboardIntent: AppIntent {
         }
         let declaredImage = content.type?.conforms(to: .image) == true
         let declaredText = content.type?.conforms(to: .text) == true
+        // Shortcuts often exports copied text as an RTF file. Decode the rich
+        // document before considering its bytes to be a plain-text message.
+        let header = String(data: data.prefix(256), encoding: .ascii)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let richText = content.type?.conforms(to: .rtf) == true || header.hasPrefix("{\\rtf")
+        let richTextWithAttachments = content.type?.conforms(to: .rtfd) == true
+        if richText || richTextWithAttachments {
+            let documentType: NSAttributedString.DocumentType = richTextWithAttachments ? .rtfd : .rtf
+            let document: NSAttributedString
+            do {
+                document = try NSAttributedString(data: data,
+                    options: [.documentType: documentType], documentAttributes: nil)
+            } catch {
+                throw TransferError.message("无法读取复制的富文本，请重新复制后再发送")
+            }
+            return try textPayload(document.string)
+        }
         // ImageIO can create a source for incomplete or non-image input. A source
         // alone does not mean that a Shortcuts file contains a decodable image.
         var decodedText: String?
