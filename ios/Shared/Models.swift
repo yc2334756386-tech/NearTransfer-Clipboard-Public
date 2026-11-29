@@ -98,7 +98,7 @@ enum AppConfig {
             let extensions = (try? FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)) ?? []
             companion = extensions.first(where: { $0.pathExtension == "appex" }).flatMap { Bundle(url: $0) }
         }
-        let common = companion.map { bundle in
+        let common: [String] = companion.map { bundle in
             let groups = Set(SignedGroups.candidates(in: bundle))
             return usable.filter { groups.contains($0) }
         } ?? []
