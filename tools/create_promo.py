@@ -69,7 +69,7 @@ def main():
     pw=430; ph=round(phone.height*pw/phone.width)
     card(hero,(1850,516,1850+pw+24,516+ph+24),60,fill='#263C55')
     screenshot(hero,phone,(1862,528),pw,48)
-    ImageDraw.Draw(hero).rounded_rectangle((1998,542,2154,572),15,fill='#102033')
+    ImageDraw.Draw(hero).rounded_rectangle((2016,542,2136,576),17,fill='#102033')
     hero.save(OUT/'neartransfer-hero.png',optimize=True)
 
     clip = canvas((2400,1320))
