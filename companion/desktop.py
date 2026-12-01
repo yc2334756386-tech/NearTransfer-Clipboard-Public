@@ -235,7 +235,7 @@ class MainWindow(QMainWindow):
             item = button(name, lambda checked=False, i=index: self.navigate(i))
             item.setObjectName('nav'); item.setCheckable(True); self.nav.append(item); side.addWidget(item)
         side.addStretch(); side.addWidget(label('文件，就在你身边。', 'muted', True))
-        side.addWidget(label('0.7.3.1  ·  Windows', 'eyebrow'))
+        side.addWidget(label('0.7.4  ·  键盘共享版', 'eyebrow'))
         content = QWidget(); content_layout = QVBoxLayout(content); content_layout.setContentsMargins(0, 0, 0, 0)
         self.banner_host = content
         self.clipboard_banner = QLabel(content); self.clipboard_banner.setObjectName('floatingNotice')
