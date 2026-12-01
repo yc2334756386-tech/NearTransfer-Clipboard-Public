@@ -1,0 +1,28 @@
+name: Build Windows keyboard clipboard companion
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: companion/desktop-requirements.txt
+      - name: Install build dependencies
+        run: python -m pip install -r companion/desktop-requirements.txt pyinstaller
+      - name: Compile Windows companion
+        run: python tools/build_windows.py --output build/delivery/NearTransfer-0.7.4-Keyboard-Windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NearTransfer-Windows-keyboard-clipboard
+          path: |
+            build/delivery/NearTransfer-0.7.4-Keyboard-Windows.zip
+            build/delivery/NearTransfer-0.7.4-Keyboard-Windows.zip.sha256
+          compression-level: 0
+          retention-days: 30

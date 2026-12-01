@@ -717,6 +717,44 @@ class Handler(BaseHTTPRequestHandler):
                 result = service.send(owner, body, expected) if route == 'send' else handlers[route](owner, body)
                 return self.reply(200, result)
             return self.reply(404, {'error': 'Unknown clipboard action'})
+        if path.startswith('/v1/keyboard-clipboard'):
+            # This opt-in channel is scoped to the authenticated paired client.
+            # Manual clipboard relay remains available through its existing routes.
+            with self.peer.lock:
+                client = self.peer.identity['clients'][owner]
+                if path == '/v1/keyboard-clipboard/enable' and method == 'POST':
+                    body = self.body(256)
+                    if type(body.get('enabled')) is not bool:
+                        return self.reply(400, {'error': 'enabled must be boolean'})
+                    client['keyboardClipboard'] = body['enabled']
+                    atomic_json(self.peer.root / 'identity.json', self.peer.identity)
+                    return self.reply(200, {'ok': True, 'enabled': body['enabled']})
+                if not client.get('keyboardClipboard', False):
+                    return self.reply(403, {'error': '请先在输入法中开启局域网同步'})
+                previous = self.peer.clipboard_enabled
+                self.peer.clipboard_enabled = os.name == 'nt'
+                try:
+                    if path == '/v1/keyboard-clipboard' and method == 'GET':
+                        return self.reply(200, self.peer.read_clipboard())
+                    if path == '/v1/keyboard-clipboard/sync' and method == 'POST':
+                        return self.reply(200, self.peer.sync_clipboard(self.body((16 * 1024 * 1024 + 2) // 3 * 4 + 4096), owner))
+                    if path.startswith('/v1/keyboard-clipboard/image/') and method == 'GET':
+                        self.peer.read_clipboard()
+                        if path.rsplit('/', 1)[-1] != self.peer.clipboard['eventId'] or self.peer.clipboard_image is None:
+                            return self.reply(409, {'error': 'Clipboard has changed'})
+                        data = self.peer.clipboard_image
+                        if len(data) > 16 * 1024 * 1024:
+                            return self.reply(413, {'error': '输入法图片同步上限 16 MB，请使用近传文件传输'})
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'image/png')
+                        self.send_header('Content-Length', str(len(data)))
+                        self.send_header('Cache-Control', 'no-store')
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                    return self.reply(404, {'error': 'Unknown keyboard clipboard route'})
+                finally:
+                    self.peer.clipboard_enabled = previous
         if path.startswith('/v1/clipboard') and self.peer.manual_clipboard_only:
             self.close_connection = True
             return self.reply(409, {'error': '剪贴板已改为手动接力，请将手机近传更新至 0.7.3'})

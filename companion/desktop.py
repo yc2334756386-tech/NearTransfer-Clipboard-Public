@@ -347,7 +347,7 @@ class MainWindow(QMainWindow):
         self.clipboard_notice_toggle.setChecked(self.runtime.settings.get('clipboardNotifications', True))
         self.clipboard_notice_toggle.toggled.connect(lambda value: self.runtime.save_settings(clipboardNotifications=value))
         content.addWidget(self.clipboard_notice_toggle)
-        content.addWidget(label('在首页点“发送本机”或“使用手机”接力文字和图片。复制后不会自动同步。手机需打开近传并允许粘贴；后台等待期间不会显示成功。', 'muted', True))
+        content.addWidget(label('首页可手动接力文字和图片。微信输入法启用“近传局域网剪贴板”并配对后，键盘显示时可自动双向同步。手机后台挂起时同步暂停。', 'muted', True))
         self.shell_toggle = QCheckBox('文件右键菜单显示“用近传发送”')
         self.shell_toggle.setEnabled(bool(getattr(sys, 'frozen', False)))
         self.shell_toggle.setChecked(shell_integration.is_installed()); self.shell_toggle.toggled.connect(self.set_shell_integration)
