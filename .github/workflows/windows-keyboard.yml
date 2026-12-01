@@ -17,12 +17,12 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r companion/desktop-requirements.txt pyinstaller
       - name: Compile Windows companion
-        run: python tools/build_windows.py --output build/delivery/NearTransfer-0.7.4-Keyboard-Windows
+        run: python tools/build_windows.py --output build/delivery/NearTransfer-0.7.5-Keyboard-Windows
       - uses: actions/upload-artifact@v4
         with:
           name: NearTransfer-Windows-keyboard-clipboard
           path: |
-            build/delivery/NearTransfer-0.7.4-Keyboard-Windows.zip
-            build/delivery/NearTransfer-0.7.4-Keyboard-Windows.zip.sha256
+            build/delivery/NearTransfer-0.7.5-Keyboard-Windows.zip
+            build/delivery/NearTransfer-0.7.5-Keyboard-Windows.zip.sha256
           compression-level: 0
           retention-days: 30

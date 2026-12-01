@@ -1,5 +1,6 @@
 """NearTransfer v1 reference Windows peer. Python 3.11+, HTTPS only."""
 from __future__ import annotations
+import tempfile
 
 import argparse
 import base64
@@ -25,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 MAX_JSON = 1024 * 1024
-MAX_CLIPBOARD = 64 * 1024
+MAX_CLIPBOARD = 32 * 1024 * 1024
 MAX_CLIPBOARD_IMAGE = 128 * 1024 * 1024
 DEFAULT_CHUNK = 16 * 1024 * 1024
 
@@ -415,21 +416,37 @@ class Peer:
             return {**self.clipboard, 'serverTime': int(time.time() * 1000),
                     'sessionId': self.clipboard_session, 'syncVersion': 2, 'supportsImages': True}
 
+    def keyboard_snapshot(self):
+        """Metadata polling never serializes a large text body into JSON."""
+        remote = self.read_clipboard()
+        event = remote['eventId']
+        if getattr(self, '_keyboard_event', None) != event:
+            self._keyboard_event = event
+            self._keyboard_payload = self.clipboard_image if remote.get('kind') == 'image' else remote.get('text', '').encode('utf-8')
+            self._keyboard_digest = hashlib.sha256(self._keyboard_payload).hexdigest()
+        metadata = {key: value for key, value in remote.items() if key != 'text'}
+        metadata.update(kind=remote.get('kind', 'text'), contentBytes=len(self._keyboard_payload),
+                        contentSHA256=self._keyboard_digest, syncVersion=3)
+        return metadata, self._keyboard_payload
+
     def drain_clipboard_notices(self):
         with self.lock:
             notices = list(self.clipboard_notices); self.clipboard_notices.clear()
             return notices
 
-    def sync_clipboard(self, body, owner):
+    def sync_clipboard(self, body, owner, image_payload=None):
         """Idempotent events plus an atomic OS sequence check protect newer copies."""
         image = None
         if body.get('kind') == 'image':
             from clipboard_images import validate_png
-            encoded_image = body.get('imageData')
-            if not isinstance(encoded_image, str) or len(encoded_image) > (MAX_CLIPBOARD_IMAGE + 2) // 3 * 4:
-                raise ValueError('Invalid clipboard image size')
-            try: image = base64.b64decode(encoded_image, validate=True)
-            except ValueError: raise ValueError('Invalid image encoding')
+            if image_payload is not None:
+                image = image_payload
+            else:
+                encoded_image = body.get('imageData')
+                if not isinstance(encoded_image, str) or len(encoded_image) > (MAX_CLIPBOARD_IMAGE + 2) // 3 * 4:
+                    raise ValueError('Invalid clipboard image size')
+                try: image = base64.b64decode(encoded_image, validate=True)
+                except ValueError: raise ValueError('Invalid image encoding')
             validate_png(image)
             if body.get('imageSHA256') != hashlib.sha256(image).hexdigest(): raise ValueError('Clipboard image checksum mismatch')
         elif body.get('kind') not in (None, 'text'):
@@ -438,7 +455,7 @@ class Peer:
             self.read_clipboard()
             text, stamp, event = body.get('text'), body.get('updatedAt'), body.get('eventId')
             if not isinstance(text, str) or len(text.encode('utf-8')) > MAX_CLIPBOARD:
-                raise ValueError('Clipboard is limited to 64 KiB text')
+                raise ValueError('Clipboard text exceeds 32 MiB UTF-8')
             if type(stamp) is not int or stamp < 0 or stamp > int(time.time() * 1000) + 15000 or not valid_id(event):
                 raise ValueError('Invalid clipboard event')
             result = self.read_clipboard()
@@ -641,6 +658,90 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.reply(507, {'error': 'Storage or file access failure'})
 
+    def keyboard_route(self, method, path, owner):
+        with self.peer.lock:
+            client = self.peer.identity['clients'][owner]
+            if path == '/v1/keyboard-clipboard/enable' and method == 'POST':
+                body = self.body(256)
+                if type(body.get('enabled')) is not bool:
+                    return self.reply(400, {'error': 'enabled must be boolean'})
+                client['keyboardClipboard'] = body['enabled']
+                atomic_json(self.peer.root / 'identity.json', self.peer.identity)
+                return self.reply(200, {'ok': True, 'enabled': body['enabled']})
+            if not client.get('keyboardClipboard', False):
+                self.close_connection = True
+                return self.reply(403, {'error': '请先在输入法中开启局域网同步'})
+        body = image = None
+        if path == '/v1/keyboard-clipboard/sync-file' and method == 'POST':
+            encoded = self.headers.get('X-Clipboard-Metadata', '')
+            if len(encoded) > 8192 or self.headers.get('Transfer-Encoding'):
+                raise ValueError('Invalid clipboard metadata')
+            try: body = json.loads(base64.b64decode(encoded, validate=True))
+            except (ValueError, UnicodeError): raise ValueError('Invalid clipboard metadata')
+            if not isinstance(body, dict) or body.get('kind') not in ('text', 'image'):
+                raise ValueError('Unsupported clipboard type')
+            length = int(self.headers.get('Content-Length', '-1'))
+            limit = MAX_CLIPBOARD_IMAGE if body['kind'] == 'image' else MAX_CLIPBOARD
+            if not 0 <= length <= limit or body.get('contentBytes') != length:
+                raise ValueError('Clipboard size exceeds supported capacity')
+            digest = hashlib.sha256()
+            # Spool the request to disk. Interrupted uploads never publish a partial clipboard.
+            with tempfile.TemporaryFile() as cache:
+                remaining = length
+                while remaining:
+                    chunk = self.rfile.read(min(1024 * 1024, remaining))
+                    if not chunk: raise ValueError('Incomplete clipboard body')
+                    cache.write(chunk)
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                if digest.hexdigest() != body.get('contentSHA256'):
+                    raise ValueError('Clipboard checksum mismatch')
+                cache.seek(0)
+                data = cache.read()
+            body['text'] = '' if body['kind'] == 'image' else data.decode('utf-8')
+            if body['kind'] == 'image':
+                image = data
+                body['imageSHA256'] = body['contentSHA256']
+        elif path == '/v1/keyboard-clipboard/sync' and method == 'POST':
+            body = self.body((MAX_CLIPBOARD_IMAGE + 2) // 3 * 4 + MAX_CLIPBOARD * 6 + 4096)
+        with self.peer.lock:
+            # Recheck authorization after a potentially long upload.
+            client = self.peer.identity['clients'].get(owner, {})
+            if not client.get('keyboardClipboard', False):
+                return self.reply(403, {'error': 'Clipboard sharing disabled'})
+            previous = self.peer.clipboard_enabled
+            self.peer.clipboard_enabled = os.name == 'nt'
+            try:
+                if body is not None:
+                    reply = self.peer.sync_clipboard(body, owner, image_payload=image)
+                    if path.endswith('/sync-file'):
+                        snapshot, _ = self.peer.keyboard_snapshot()
+                        reply = {**snapshot, **({'conflict': True} if reply.get('conflict') else {})}
+                    return self.reply(200, reply)
+                if path == '/v1/keyboard-clipboard' and method == 'GET':
+                    if self.headers.get('X-Clipboard-Version') == '3':
+                        metadata, _ = self.peer.keyboard_snapshot()
+                        return self.reply(200, metadata)
+                    return self.reply(200, self.peer.read_clipboard())
+                if method == 'GET' and (path.startswith('/v1/keyboard-clipboard/content/') or path.startswith('/v1/keyboard-clipboard/image/')):
+                    metadata, payload = self.peer.keyboard_snapshot()
+                    if path.rsplit('/', 1)[-1] != metadata['eventId']:
+                        return self.reply(409, {'error': 'Clipboard has changed'})
+                    content_type = 'image/png' if metadata['kind'] == 'image' else 'text/plain; charset=utf-8'
+                else:
+                    return self.reply(404, {'error': 'Unknown keyboard clipboard route'})
+            finally:
+                self.peer.clipboard_enabled = previous
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(payload)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        # Keep this immutable snapshot alive while allowing new OS clipboard events.
+        view = memoryview(payload)
+        for offset in range(0, len(view), 1024 * 1024):
+            self.wfile.write(view[offset:offset + 1024 * 1024])
+
     def route(self, method):
         path = urlparse(self.path).path
         plain = not isinstance(self.connection, ssl.SSLSocket)
@@ -718,43 +819,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, result)
             return self.reply(404, {'error': 'Unknown clipboard action'})
         if path.startswith('/v1/keyboard-clipboard'):
-            # This opt-in channel is scoped to the authenticated paired client.
-            # Manual clipboard relay remains available through its existing routes.
-            with self.peer.lock:
-                client = self.peer.identity['clients'][owner]
-                if path == '/v1/keyboard-clipboard/enable' and method == 'POST':
-                    body = self.body(256)
-                    if type(body.get('enabled')) is not bool:
-                        return self.reply(400, {'error': 'enabled must be boolean'})
-                    client['keyboardClipboard'] = body['enabled']
-                    atomic_json(self.peer.root / 'identity.json', self.peer.identity)
-                    return self.reply(200, {'ok': True, 'enabled': body['enabled']})
-                if not client.get('keyboardClipboard', False):
-                    return self.reply(403, {'error': '请先在输入法中开启局域网同步'})
-                previous = self.peer.clipboard_enabled
-                self.peer.clipboard_enabled = os.name == 'nt'
-                try:
-                    if path == '/v1/keyboard-clipboard' and method == 'GET':
-                        return self.reply(200, self.peer.read_clipboard())
-                    if path == '/v1/keyboard-clipboard/sync' and method == 'POST':
-                        return self.reply(200, self.peer.sync_clipboard(self.body((16 * 1024 * 1024 + 2) // 3 * 4 + 4096), owner))
-                    if path.startswith('/v1/keyboard-clipboard/image/') and method == 'GET':
-                        self.peer.read_clipboard()
-                        if path.rsplit('/', 1)[-1] != self.peer.clipboard['eventId'] or self.peer.clipboard_image is None:
-                            return self.reply(409, {'error': 'Clipboard has changed'})
-                        data = self.peer.clipboard_image
-                        if len(data) > 16 * 1024 * 1024:
-                            return self.reply(413, {'error': '输入法图片同步上限 16 MB，请使用近传文件传输'})
-                        self.send_response(200)
-                        self.send_header('Content-Type', 'image/png')
-                        self.send_header('Content-Length', str(len(data)))
-                        self.send_header('Cache-Control', 'no-store')
-                        self.end_headers()
-                        self.wfile.write(data)
-                        return
-                    return self.reply(404, {'error': 'Unknown keyboard clipboard route'})
-                finally:
-                    self.peer.clipboard_enabled = previous
+            return self.keyboard_route(method, path, owner)
         if path.startswith('/v1/clipboard') and self.peer.manual_clipboard_only:
             self.close_connection = True
             return self.reply(409, {'error': '剪贴板已改为手动接力，请将手机近传更新至 0.7.3'})

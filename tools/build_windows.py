@@ -60,7 +60,7 @@ def main():
     python_license = Path(sys.base_prefix) / 'LICENSE.txt'
     if python_license.exists(): shutil.copy2(python_license, license_root / 'Python-LICENSE.txt')
     executable = output / 'NearTransfer.exe'
-    report = {'version': '0.7.4', 'built_at_utc': datetime.now(timezone.utc).isoformat(),
+    report = {'version': '0.7.5', 'built_at_utc': datetime.now(timezone.utc).isoformat(),
               'platform': 'Windows x64', 'python': sys.version, 'packages': versions,
               'executable_sha256': hashlib.sha256(executable.read_bytes()).hexdigest()}
     (output / 'build-info.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
